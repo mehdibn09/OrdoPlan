@@ -1,6 +1,7 @@
 """API de démonstration intégrée. Démarrer le serveur MCP avant un calcul."""
 import asyncio
 import hashlib
+import json
 import os
 import secrets
 import time
@@ -17,10 +18,10 @@ from langgraph.types import Command
 from src.auth.auth_service import authenticate, bootstrap, login
 from src.storage.store import Store
 from src.config import ROOT, MAX_UPLOAD, MODEL_MODE, RETRIEVAL_MODE
-from src.agent.graph import build_graph, context, RunContext
+from src.agent.graph import build_graph, context, RunContext, artifact_versions
 from src.mcp_server.client import Budget, MCPClient
 from src.rag.retriever import get_retriever
-from src.ingestion.pdf_parser import parse_erp, extract_pdf
+from src.ingestion.pdf_parser import parse_erp, extract_pdf, parse_observation
 from src.llm.client import analyze_image
 
 
@@ -51,6 +52,8 @@ class AssistantRequest(BaseModel):
     def coherent(self):
         if self.mode == "question" and not self.question.strip():
             raise ValueError("Question vide")
+        if self.import_id and self.baseline_draft_id and (not self.event or self.event.kind != "urgent"):
+            raise ValueError("Un import associé à un planning de référence doit correspondre à un OF urgent.")
         return self
 
 
@@ -185,7 +188,17 @@ def create_app(store=None):
                     result = await graph.ainvoke({"request": payload, "actor": user["id"], "trace": []}, config={"configurable": {"thread_id": payload["request_id"]}, "recursion_limit": 15})
             answer = result["answer"]
             answer["trace"] = result["trace"]
-            answer["versions"] |= {"model": MODEL_MODE, "retrieval": RETRIEVAL_MODE, "instance": result.get("instance", {}).get("id")}
+            instance = result.get("instance")
+            answer["versions"] |= {
+                "model": MODEL_MODE,
+                "retrieval": RETRIEVAL_MODE,
+                "reranker_mode": os.getenv("ORDOPLAN_RERANKER", "local"),
+                "instance": instance["id"] if instance else None,
+                "instance_sha256": hashlib.sha256(
+                    json.dumps(instance, sort_keys=True).encode()
+                ).hexdigest() if instance else None,
+                **artifact_versions(),
+            }
             store.log(user["id"], "assistant:"+answer["status"], payload["request_id"])
             return answer
         finally:
@@ -198,7 +211,19 @@ def create_app(store=None):
         if len(content) > MAX_UPLOAD:
             raise HTTPException(413, "Fichier supérieur à 8 Mo")
         async with image_concurrency:
-            result = await asyncio.wait_for(asyncio.to_thread(analyze_image, content), 60)
+            def read_photo():
+                result = analyze_image(content)
+                observation = result["observation"]
+                result["citations"] = get_retriever().observation_citations(observation, user)
+                if not result["citations"]:
+                    result["uncertainties"].append("Aucune fiche ou gamme accessible ne correspond à la lecture.")
+                result["clarification_question"] = {
+                    "machine_display": "Confirmez la machine, l'heure de début et la durée de l'arrêt.",
+                    "work_order": "Confirmez le numéro d'OF, la référence, la quantité et l'échéance.",
+                }.get(observation["kind"], "Envoyez une photo nette où les champs sont visibles.")
+                return result
+
+            result = await asyncio.wait_for(asyncio.to_thread(read_photo), 60)
         store.log(user["id"], "analyze_image", hashlib.sha256(content).hexdigest()[:16])
         return result
 
@@ -224,7 +249,16 @@ def create_app(store=None):
     async def import_pdf(file: UploadFile = File(...), session=Depends(identity)):
         data = await file.read(MAX_UPLOAD+1)
         pages = await asyncio.wait_for(asyncio.to_thread(extract_pdf, data), 60)
-        return {"pages": pages, "needs_validation": True, "message": "Extraction documentaire ; reporter et valider les champs essentiels dans un export ERP avant calcul."}
+        return {
+            "pages": pages,
+            "needs_validation": True,
+            "observations": [
+                {"page": page["page"], "observation": observation}
+                for page in pages
+                if (observation := parse_observation(page["text"]))["kind"] != "unknown"
+            ],
+            "message": "Vérifiez les champs extraits avant de les utiliser pour la planification.",
+        }
 
     @app.get("/documents")
     def documents(session=Depends(identity)):

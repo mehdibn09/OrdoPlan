@@ -8,7 +8,8 @@ services:
     mem_limit: 7g
     environment:
       ORDOPLAN_MODEL_MODE: vlm
-      ORDOPLAN_VLM_PATH: /app/models/vlm
+      ORDOPLAN_VLM_BACKEND: ${ORDOPLAN_VLM_BACKEND:-smolvlm}
+      ORDOPLAN_VLM_PATH: ${ORDOPLAN_VLM_PATH:-}
       ORDOPLAN_RETRIEVAL: semantic
       ORDOPLAN_EMBEDDING_PATH: /app/models/embedding
       ORDOPLAN_RERANKER: neural

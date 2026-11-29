@@ -50,6 +50,13 @@ Le pack séparé se décompresse **à la racine d'OrdoPlan** : on doit obtenir `
 
 Dans `.env`, activer `ORDOPLAN_MODEL_MODE=vlm`, `ORDOPLAN_VLM_PATH=models/vlm`, `ORDOPLAN_RETRIEVAL=semantic`, `ORDOPLAN_RERANKER=neural`, puis définir les chemins absolus `ORDOPLAN_EMBEDDING_PATH`, `ORDOPLAN_RERANKER_PATH`, `ORDOPLAN_CLIP_TEXT_PATH`, `ORDOPLAN_CLIP_IMAGE_PATH`. Définir `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `HF_HUB_DISABLE_TELEMETRY=1` après téléchargement.
 
+Pour la lecture des afficheurs et OF imprimés sur CPU, télécharger les poids
+avec `python -m scripts.download_models trocr` depuis l'environnement du projet.
+Définir `ORDOPLAN_MODEL_MODE=vlm` et `ORDOPLAN_VLM_BACKEND=trocr`. Si
+`ORDOPLAN_VLM_PATH` est déjà défini, le remplacer par le chemin de
+`models/trocr`. Le choix du modèle de lecture ne dépend pas du profil de
+recherche documentaire.
+
 Pour Compose : construire d'abord l'image de base, puis utiliser `docker compose -f docker-compose.yml -f docker-compose.neural.yml up --build -d`. Prévoir au moins 8 Go de RAM disponibles ; les limites de concurrence restent faibles. Le premier chargement des encodeurs est plus lent qu'une requête à chaud. Le profil neuronal Compose est fourni séparément et ses essais éventuels sont précisés dans le rapport de déploiement, sans les déduire des essais natifs.
 
 ## Telegram

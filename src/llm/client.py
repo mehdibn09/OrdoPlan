@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from src.config import MODEL_MODE, ROOT, runtime_dir
 from src.ingestion.pdf_parser import bounded_image, ocr, parse_observation
@@ -18,7 +19,9 @@ def analyze_image(data, budget=None):
     result = {"ocr": text, "observation": observation, "mode": "ocr", "needs_validation": True, "uncertainties": [], "vlm": None}
     if MODEL_MODE == "vlm":
         budget.consume_model()
-        model_path = Path(os.getenv("ORDOPLAN_VLM_PATH", "models/vlm"))
+        backend = os.getenv("ORDOPLAN_VLM_BACKEND", "smolvlm")
+        default_path = "models/trocr" if backend == "trocr" else "models/vlm"
+        model_path = Path(os.getenv("ORDOPLAN_VLM_PATH") or default_path)
         if not model_path.is_absolute():
             model_path = ROOT / model_path
         if not model_path.exists():
@@ -29,17 +32,41 @@ def analyze_image(data, budget=None):
                 output = Path(folder)/"result.json"
                 image.thumbnail((1280, 1280))
                 image.save(image_path)
-                remaining = max(1, min(35, 59-(__import__('time').monotonic()-budget.started)))
+                remaining = max(1, min(50, 58-(time.monotonic()-budget.started)))
                 try:
-                    subprocess.run([sys.executable, "-m", "src.llm.worker", "--model", str(model_path), "--image", str(image_path), "--output", str(output)], cwd=ROOT, check=True, timeout=remaining, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    prompt = "read_machine_display_v1" if observation["kind"] == "machine_display" else "extract_work_order_v1"
+                    command = [
+                        sys.executable, "-m", "src.llm.worker", "--model", str(model_path),
+                        "--image", str(image_path), "--output", str(output),
+                        "--prompt", prompt, "--backend", backend,
+                    ]
+                    subprocess.run(command, cwd=ROOT, check=True, timeout=remaining, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     vlm = json.loads(output.read_text())
-                    result.update(vlm=vlm, mode="vlm+ocr")
-                    parsed = parse_observation(vlm["text"])
-                    comparable = observation["kind"] != "unknown" and all(parsed.get(k) == v for k, v in observation.items() if v is not None)
-                    if not comparable:
-                        result["uncertainties"].append("Désaccord OCR/VLM : validation des champs obligatoire")
-                except (subprocess.SubprocessError, ValueError, OSError):
-                    result["uncertainties"].append("VLM indisponible ou délai dépassé : OCR à valider")
+                    parsed = parse_observation(vlm["text"], expected_kind=observation["kind"])
+                    result["vlm"] = {**vlm, "observation": parsed}
+                    if parsed["kind"] == "unknown":
+                        result["uncertainties"].append("Le VLM n'a fourni aucun champ reconnu. Vérifiez la lecture OCR.")
+                    elif observation["kind"] == "unknown":
+                        result.update(observation=parsed, mode="vlm+ocr")
+                        observation = parsed
+                        result["uncertainties"].append("Lecture proposée par le VLM seul : validation des champs obligatoire.")
+                    else:
+                        result["mode"] = "vlm+ocr"
+                        comparable = {
+                            key: value for key, value in parsed.items()
+                            if key != "kind" and value not in (None, "unknown")
+                            and observation.get(key) not in (None, "unknown")
+                        }
+                        result["vlm"]["matching_fields"] = [key for key, value in comparable.items() if observation[key] == value]
+                        if parsed["kind"] != observation["kind"] or any(observation[key] != value for key, value in comparable.items()):
+                            result["uncertainties"].append("Désaccord OCR/VLM : validation des champs obligatoire")
+                        if any(parsed.get(key) in (None, "unknown") for key, value in observation.items()
+                               if value not in (None, "unknown")):
+                            result["uncertainties"].append("Lecture VLM partielle : vérifiez les champs manquants.")
+                except subprocess.TimeoutExpired:
+                    result["uncertainties"].append("Délai VLM dépassé : OCR à valider.")
+                except (subprocess.SubprocessError, ValueError, OSError, KeyError):
+                    result["uncertainties"].append("Échec de la lecture VLM : OCR à valider.")
     else:
         result["uncertainties"].append("Profil CPU : OCR seul ; validation humaine obligatoire avant calcul")
     if observation["kind"] == "unknown":

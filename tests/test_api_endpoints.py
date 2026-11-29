@@ -108,6 +108,34 @@ def test_csv_import_and_plan(client):
     assert result.status_code==200 and len(result.json()["schedule"]["operations"])==1
 
 
+def test_photo_and_confirmed_urgent_order(client):
+    from src.config import DATA
+
+    signin(client)
+    photo = (DATA / "sample_images/ordre_OF_109.png").read_bytes()
+    observation = client.post("/analyze", files={"file": ("ordre.png", photo)}).json()
+    assert observation["needs_validation"]
+    assert observation["observation"]["id"] == "OF-109"
+    assert any(c["document_id"] == "gamme_109" for c in observation["citations"])
+    assert observation["clarification_question"]
+
+    baseline = client.post("/assistant", json={"mode": "plan"}).json()
+    data = b"id,reference,quantity,due,release,priority\nOF-109,REF-109,6,330,0,3\n"
+    imported = client.post("/imports/erp", files={"file": ("confirmed.csv", data)})
+    assert imported.status_code == 200, imported.text
+    result = client.post("/assistant", json={
+        "mode": "plan",
+        "baseline_draft_id": baseline["proposed_action"]["draft_id"],
+        "event": {"kind": "urgent", "start": 0},
+        "import_id": imported.json()["import_id"],
+    })
+    assert result.status_code == 200, result.text
+    plan = result.json()
+    assert plan["proposed_action"]["approval_required"]
+    assert len(plan["schedule"]["operations"]) == len(baseline["schedule"]["operations"]) + 1
+    assert client.get("/publications").json() == []
+
+
 def test_telegram_binding_one_time_code(client,monkeypatch):
     monkeypatch.setenv("TELEGRAM_BRIDGE_SECRET","test-bridge-secret")
     signin(client)

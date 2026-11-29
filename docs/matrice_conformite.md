@@ -10,12 +10,12 @@ Les quatre étapes forment une seule application. « Livré » désigne un code,
 | L1.4 | FastAPI et chaîne RAG LangChain | `src/api/main.py`, `src/rag/retriever.py` | Testé |
 | L1.5 | Interface Streamlit | `src/ui/app.py`, captures `reports/interface_*.png` | Testée au navigateur |
 | L1.6 | Tests documentaires et d'accès | `tests/test_documents.py`, `tests/test_api_endpoints.py`, rapports XML | Exécutés |
-| L2.1 | Analyse photo VLM + OCR | `src/llm/`, `src/ingestion/pdf_parser.py`, `reports/vlm_smoke.json` | Modèle local essayé ; lectures incomplètes explicites |
+| L2.1 | Analyse photo VLM + OCR | `src/llm/`, `src/ingestion/pdf_parser.py`, [profils de lecture](installation.md#modèles-ouverts-locaux) | SmolVLM partiel sur les images testées. TrOCR et Tesseract concordent sur sept champs des deux exemples lisibles. |
 | L2.2 | RAG multimodal | `src/rag/visual.py`, RRF et encodeurs appariés | Essai local avec modèles ouverts |
 | L2.3 | 800–1 500 exemples d'adaptation | `data/training/triplets.jsonl`, manifeste, 1 000 triplets | Contrôle automatique ; sans validation experte |
 | L2.4 | Reranker adapté et versionné | `models/reranker_local_v1.json`, pack `reranker_adapted`, script neuronal | Entraînement réel réalisé |
 | L2.5 | Comparaison avant/après | `reports/retrieval_metrics.json`, `reports/neural_reranker_metrics.json` | Résultats observés, pas de gain neuronal démontré |
-| L2.6 | V2 texte + photo | Onglets documents et photos | Fonctionnel ; champs à confirmer |
+| L2.6 | V2 texte + photo | Onglet Documents & photos, `POST /analyze`, formulaire de confirmation | Références accessibles et clarification. Une panne ou un OF confirmé peut alimenter une replanification. |
 | L3.1 | Graphe d'états LangGraph | `src/agent/graph.py`, checkpoints chiffrés | Interruption et reprise testées |
 | L3.2 | Serveur MCP MES/ERP | `src/mcp_server/server.py`, SDK MCP v2 | Transport réel testé |
 | L3.3 | Client MCP intégré | `src/mcp_server/client.py` | Exécuté dans le parcours HTTP |
@@ -44,5 +44,19 @@ Les quatre étapes forment une seule application. « Livré » désigne un code,
 | MLOps | MLflow, verrous de versions, prompts, CI et audits exécutés |
 
 ## Validations non substituables à du code
+
+Le RAG repose aujourd'hui sur des extraits et le planning sur des explications
+produites à partir des écarts calculés. La génération d'une explication VLM
+conditionnée par les images, passages et résultats du solveur reste à compléter,
+ainsi que l'indexation de figures individuelles et la vérification automatique de
+toutes les valeurs contre leurs sources.
+
+Les objectifs chiffrés du cahier des charges sur la lecture après correction
+humaine et sur le soutien de toutes les affirmations chiffrées demandent encore
+une mesure dédiée. L'essai TrOCR sur les images livrées documente le
+fonctionnement du parcours, avec une portée limitée aux exemples testés. Les
+mesures de latence du profil CPU et les essais neuronaux locaux sont à lire
+avec leurs conditions de mesure. Le suivi opérationnel des ressources et la
+reprise d'une version logicielle après régression restent à valider.
 
 L'entretien avec un chef d'atelier, la validation experte des 1 000 annotations, la relecture de clarté, le benchmark GPU de 24 Go et une intégration à un vrai MES n'ont pas été effectués. Ils ne sont pas présentés comme acquis. Les questions du jeu synthétique sont faciles et le VLM compact est limité. Les états du déploiement et de Telegram sont explicités dans les rapports plutôt que déduits de l'existence des scripts.

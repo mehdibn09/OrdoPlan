@@ -22,9 +22,13 @@ def main():
     initial=request("POST","/assistant",json={"mode":"plan","question":"Planning initial vérifié."})
     assert initial["schedule"]["operations"]
     initial_id=initial["proposed_action"]["draft_id"]
+    photo_path = DATA / "sample_images/afficheur_cnc_b.png"
+    photo = request("POST", "/analyze", files={"file": (photo_path.name, photo_path.read_bytes())})
+    assert photo["needs_validation"] and photo["observation"]["machine_id"] == "CNC-B"
+    assert photo["citations"] and photo["clarification_question"]
     # Choisir une frontière réelle pour ne pas interrompre une opération gelée.
     boundary=min(p["end"] for p in initial["schedule"]["operations"] if p["machine"]=="CNC-B" and p["end"]>=150)
-    breakdown=request("POST","/assistant",json={"mode":"plan","baseline_draft_id":initial_id,"event":{"kind":"breakdown","machine_id":"CNC-B","start":boundary,"duration":180},"question":"Panne confirmée, comparer les écarts."})
+    breakdown=request("POST","/assistant",json={"mode":"plan","baseline_draft_id":initial_id,"event":{"kind":"breakdown","machine_id":photo["observation"]["machine_id"],"start":boundary,"duration":180},"question":"Panne confirmée, comparer les écarts."})
     assert breakdown["schedule"]["operations"],breakdown
     broken_id=breakdown["proposed_action"]["draft_id"]
     urgent=request("POST","/assistant",json={"mode":"plan","baseline_draft_id":broken_id,"event":{"kind":"urgent","start":boundary},"question":"Urgence confirmée : comparer les retards calculés."})

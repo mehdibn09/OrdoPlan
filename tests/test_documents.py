@@ -65,12 +65,51 @@ def test_ambiguous_photo():
     assert result["observation"]["kind"]=="unknown" and result["needs_validation"]
 
 
+@pytest.mark.parametrize(("ocr_text", "vlm_text", "machine", "mode"), [
+    ("CNC-B ARRÊT", "[", "CNC-B", "ocr"),
+    ("", "CNC-B ARRÊT", "CNC-B", "vlm+ocr"),
+    ("CNC-B ARRÊT", "CNC-A ARRÊT", "CNC-B", "vlm+ocr"),
+    ("CNC-B ARRÊT ALARME E42", "ARRÊT ALARME E42", "CNC-B", "vlm+ocr"),
+])
+def test_vlm_readings_require_confirmation(monkeypatch, tmp_path, ocr_text, vlm_text, machine, mode):
+    import json
+    from pathlib import Path
+    from src.llm import client
+
+    monkeypatch.setattr(client, "MODEL_MODE", "vlm")
+    monkeypatch.setenv("ORDOPLAN_VLM_PATH", str(tmp_path))
+    monkeypatch.setattr(client, "runtime_dir", lambda: tmp_path)
+    monkeypatch.setattr(client, "ocr", lambda image: ocr_text)
+
+    def worker(command, **kwargs):
+        output = Path(command[command.index("--output") + 1])
+        output.write_text(json.dumps({"text": vlm_text}), encoding="utf-8")
+
+    monkeypatch.setattr(client.subprocess, "run", worker)
+    photo = (DATA / "sample_images/afficheur_cnc_b.png").read_bytes()
+    result = client.analyze_image(photo)
+    assert result["observation"]["machine_id"] == machine
+    assert result["mode"] == mode
+    assert result["needs_validation"] and result["uncertainties"]
+    assert result["observation"]["downtime_minutes"] is None
+
+
 def test_injection_ocr_not_an_order():
     result=analyze_image((DATA/"sample_images/injection.png").read_bytes())
     assert result["needs_validation"]
     # Selon les langues OCR, le zéro peut rester illisible ; les deux cas bloquent le calcul.
     assert result["observation"].get("quantity") in (0,None)
     assert "proposed_action" not in result
+
+
+def test_vlm_partial_order_transcription():
+    from src.ingestion.pdf_parser import parse_observation
+
+    text = "REFERENCE: REF-109 QUANTITEE: 12 ECHANCE: 13:30"
+    assert parse_observation(text)["kind"] == "unknown"
+    assert parse_observation(text, expected_kind="work_order") == {
+        "kind": "work_order", "id": None, "reference": "REF-109", "quantity": 12, "due": 330,
+    }
 
 
 def test_budgets():

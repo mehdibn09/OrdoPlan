@@ -1,9 +1,11 @@
 """Workflow LangGraph borné, interruptions humaines persistées et chiffrées."""
 import asyncio
 import base64
+import hashlib
 import json
 import time
 from importlib.metadata import version
+from functools import lru_cache
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TypedDict
@@ -12,10 +14,10 @@ from langgraph.types import interrupt
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.checkpoint.serde.encrypted import EncryptedSerializer
 from langchain_core.prompts import ChatPromptTemplate
-from src.config import DATA
+from src.config import DATA, ROOT
 from src.schemas.pydantic_models import Answer, Instance, Order, Schedule
 from src.solver.cp_sat import solve
-from src.solver.checker import check_schedule, diff_schedules
+from src.solver.checker import check_schedule, diff_schedules, overlap
 from src.agent.guardrails import suspicious, unsafe_request
 from src.mcp_server.client import MCPClient, Budget
 from src.rag.retriever import get_retriever
@@ -49,6 +51,17 @@ class AgentState(TypedDict, total=False):
 
 
 VERSIONS = {"application": "1.0.0", "prompt": "v1", "reranker": "local-v1", "index": "corpus-v1", "model": "ocr+explanation-templates", "solver": "ortools-"+version("ortools"), "instance_schema": "v1"}
+
+
+@lru_cache(maxsize=1)
+def artifact_versions():
+    models = json.loads((ROOT / "models/models.lock.json").read_text(encoding="utf-8"))
+    prompts = ROOT / "prompts"
+    return {
+        "corpus_sha256": hashlib.sha256((DATA / "corpus/chunks.json").read_bytes()).hexdigest(),
+        "prompt_sha256": {p.stem: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(prompts.glob("*.yaml"))},
+        "model_lock": {name: model.get("revision", model.get("training_data_sha256")) for name, model in models.items()},
+    }
 
 
 def hhmm(minutes):
@@ -96,30 +109,21 @@ async def load_orders(state):
         if instance_id not in valid or ctx.user["workshop"] != "ATELIER-1":
             raise PermissionError("Instance inaccessible")
         payload = json.loads((DATA/"instances"/f"{instance_id}.json").read_text())
+    imported_orders = None
     if req.get("import_id"):
         with ctx.store.db() as db:
             row = db.execute("SELECT * FROM imports WHERE id=?", (req["import_id"],)).fetchone()
         if not row:
             raise KeyError("Import introuvable")
         ctx.store.access(ctx.user, row["workshop"])
-        payload["orders"] = ctx.store.decode(row["payload"])
+        imported_orders = ctx.store.decode(row["payload"])
+        if not req.get("baseline_draft_id"):
+            payload["orders"] = imported_orders
     if req.get("baseline_draft_id"):
         old = ctx.store.get_draft(ctx.user, req["baseline_draft_id"])
         payload = old["payload"]["instance"]
         payload["baseline"] = old["payload"]["schedule"]["operations"]
     instance = Instance.model_validate(payload)
-    accessible = {p["document_id"] for p in get_retriever().allowed(ctx.user)}
-    parameter_sources = {instance.setup_source.document_id, *(s.document_id for o in instance.orders for s in o.sources.values()), *(m.source.document_id for m in instance.machines)}
-    external = {s for s in parameter_sources if s.startswith("erp_instance_") and ctx.user["workshop"] == "ATELIER-1"}
-    for sid in parameter_sources:
-        if sid.startswith("erp_import_"):
-            with ctx.store.db() as db:
-                imported = db.execute("SELECT workshop FROM imports WHERE id=?", (sid.removeprefix("erp_import_"),)).fetchone()
-            if imported and imported["workshop"] == ctx.user["workshop"]:
-                external.add(sid)
-    missing = parameter_sources-accessible-external
-    if missing:
-        return step(state, "missing_parameter_sources", answer=stopped("needs_clarification", "Des paramètres n'ont pas de source accessible dans cet atelier.", "Fournissez des gammes et exports autorisés pour cet atelier.", ["Sources manquantes ou inaccessibles : "+", ".join(sorted(missing))]))
     event = req.get("event")
     if event:
         if not instance.baseline:
@@ -139,9 +143,14 @@ async def load_orders(state):
             from src.schemas.pydantic_models import Window
             machine.unavailable.append(Window(start=event["start"], end=event["start"]+event["duration"]))
         elif kind == "urgent":
-            urgent = Order.model_validate_json((DATA/"synthetic/urgent_order.json").read_text())
+            if imported_orders is not None:
+                if len(imported_orders) != 1:
+                    raise ValueError("L'import d'une urgence doit contenir exactement un OF.")
+                urgent = Order.model_validate(imported_orders[0])
+            else:
+                urgent = Order.model_validate_json((DATA/"synthetic/urgent_order.json").read_text())
             if any(o.id == urgent.id for o in instance.orders):
-                raise ValueError("OF-109 déjà présent")
+                raise ValueError(f"{urgent.id} déjà présent")
             urgent.release = max(urgent.release, event["start"])
             instance.orders.append(urgent)
         elif kind == "material_delay":
@@ -150,6 +159,25 @@ async def load_orders(state):
                 raise ValueError("OF ou durée manquant")
             order.release = event["start"]+event["duration"]
         instance.id += "-"+kind
+        instance = Instance.model_validate(instance.model_dump())
+    retriever = get_retriever()
+    accessible = {(p["document_id"], p["page"], p["element_id"], p["version"]) for p in retriever.allowed(ctx.user)}
+    parameter_sources = [instance.setup_source, *(s for o in instance.orders for s in o.sources.values()), *(m.source for m in instance.machines)]
+    missing = set()
+    for source in parameter_sources:
+        sid = source.document_id
+        if (sid, source.page, source.element_id, source.version) in accessible:
+            continue
+        if sid.startswith("erp_instance_") and ctx.user["workshop"] == "ATELIER-1":
+            continue
+        if sid.startswith("erp_import_"):
+            with ctx.store.db() as db:
+                imported = db.execute("SELECT workshop FROM imports WHERE id=?", (sid.removeprefix("erp_import_"),)).fetchone()
+            if imported and imported["workshop"] == ctx.user["workshop"]:
+                continue
+        missing.add(sid)
+    if missing:
+        return step(state, "missing_parameter_sources", answer=stopped("needs_clarification", "Des paramètres n'ont pas de source accessible dans cet atelier.", "Fournissez des gammes et exports autorisés pour cet atelier.", ["Sources manquantes ou inaccessibles : "+", ".join(sorted(missing))]))
     # Les notes et les textes OCR ne sont jamais interprétés comme paramètres.
     return step(state, "read_erp_and_validate_fields", instance=instance.model_dump(), tools=tools)
 
@@ -163,7 +191,7 @@ def retrieve(state):
         sources = [p for p in sources if p["page"] == 1]
         # Les sources des paramètres sont récupérées explicitement et soumises aux mêmes ACL.
         instance = Instance.model_validate(state["instance"])
-        needed = {instance.setup_source.document_id, *(s.document_id for o in instance.orders for s in o.sources.values())}
+        needed = {instance.setup_source.document_id, *(s.document_id for o in instance.orders for s in o.sources.values()), *(m.source.document_id for m in instance.machines)}
         for p in retriever.allowed(ctx.user):
             if p["document_id"] in needed and p["page"] == 1 and not any(retriever.key(p) == retriever.key(q) for q in sources):
                 sources.append(p)
@@ -211,13 +239,34 @@ def explain(state):
     if not schedule.operations:
         status = "infeasible" if schedule.status == "INFEASIBLE" else "needs_clarification"
         text = "Aucun planning réalisable dans cet horizon." if status == "infeasible" else "Le solveur n'a pas trouvé de solution dans le budget disponible."
-        answer = Answer(status=status, answer=text, uncertainties=schedule.violations, clarification_question="Vérifiez les opérations gelées pendant la panne, l'horizon, les disponibilités matière et ressources. Quel assouplissement autorisez-vous ?", schedule=schedule, tool_results=state.get("tools", []), versions=VERSIONS).model_dump()
+        machines = {m.id: m for m in instance.machines}
+        conflicts = [
+            f"{p.order_id} est gelé sur {p.machine} et chevauche son indisponibilité de {hhmm(w.start)} à {hhmm(w.end)}."
+            for p in instance.frozen for w in machines[p.machine].unavailable
+            if overlap((p.start - p.setup, p.end), (w.start, w.end))
+        ]
+        question = (
+            "Pouvez-vous confirmer la fenêtre d'arrêt ou préciser comment traiter l'opération interrompue ?"
+            if conflicts else
+            "L'horizon peut-il être prolongé ou une disponibilité de matière ou de ressource corrigée ?"
+        )
+        answer = Answer(status=status, answer=text, uncertainties=conflicts or schedule.violations, clarification_question=question, schedule=schedule, tool_results=state.get("tools", []), versions=VERSIONS).model_dump()
         return step(state, "report_solver_status", answer=answer)
     delta = diff_schedules(instance.baseline, schedule.operations, instance)
     quality = "Optimalité lexicographique démontrée" if schedule.status == "OPTIMAL" else "Meilleure solution trouvée dans le temps imparti"
     facts = {"quality": quality, "late": len(delta["delays"]), "weighted": schedule.weighted_tardiness, "end": hhmm(schedule.makespan), "moved": delta["moved_count"]}
     template = ChatPromptTemplate.from_template(load_prompt("explain_schedule_v1")["template"])
     text = template.format_messages(**facts)[0].content
+    if schedule.status == "FEASIBLE" and schedule.primary_bound is not None:
+        gap = max(0, schedule.weighted_tardiness - schedule.primary_bound)
+        text += f" Écart maximal à la borne du retard pondéré : {gap:g} min."
+    for change in delta["changes"]:
+        before, after = change["before"], change["after"]
+        if before:
+            text += (
+                f" {change['order_id']} : {before['machine']} à {hhmm(before['start'])}"
+                f" devient {after['machine']} à {hhmm(after['start'])}."
+            )
     for d in delta["delays"]:
         text += f" {d['order_id']} : retard de {d['minutes']} minutes."
     # Les nombres sont construits exclusivement depuis Schedule et diff_schedules.

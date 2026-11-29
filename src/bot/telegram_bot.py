@@ -103,7 +103,8 @@ async def photo(update, context):
         return await reply(update,"Photographie supérieure à 8 Mo")
     content = bytes(await file.download_as_bytearray())
     result, _ = await api(update,"POST","/analyze",files={"file":("photo.jpg",content,"image/jpeg")})
-    await reply(update,str(result["observation"])+"\n"+"\n".join(result["uncertainties"])+"\nConfirmez les valeurs dans /breakdown ou dans l'interface web avant un calcul.")
+    result["answer"] = str(result["observation"]) + "\n" + "\n".join(result["uncertainties"])
+    await reply(update, answer_text(result))
 
 
 async def history(update, context):

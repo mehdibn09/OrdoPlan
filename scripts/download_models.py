@@ -6,6 +6,7 @@ from src.config import ROOT
 
 MODELS = {
     "vlm": "HuggingFaceTB/SmolVLM-256M-Instruct",
+    "trocr": "microsoft/trocr-small-printed",
     "embedding": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
     "reranker": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
     "clip_text": "sentence-transformers/clip-ViT-B-32-multilingual-v1",

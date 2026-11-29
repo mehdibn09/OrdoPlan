@@ -5,6 +5,12 @@
     "license": "apache-2.0",
     "local_path": "models/vlm"
   },
+  "trocr": {
+    "repository": "microsoft/trocr-small-printed",
+    "revision": "cc0ea333b6c5c7ab74648821278beb285f2a08be",
+    "license": null,
+    "local_path": "models/trocr"
+  },
   "embedding": {
     "repository": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
     "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",

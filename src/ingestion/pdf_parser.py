@@ -38,7 +38,9 @@ def extract_pdf(data):
         for index, page in enumerate(pdf):
             text = page.get_text()[:16000]
             if not text.strip():
-                pix = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5))
+                longest_side = max(page.rect.width, page.rect.height)
+                scale = min(1.5, 2400 / max(1, longest_side))
+                pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csGRAY)
                 text = ocr(Image.open(io.BytesIO(pix.tobytes("png"))))
             result.append({"page": index+1, "text": text, "figures": len(page.get_images())})
     return result
@@ -84,17 +86,25 @@ def parse_erp(data, extension):
     return output
 
 
-def parse_observation(text):
+def parse_observation(text, expected_kind=None):
     import unicodedata
+    text = text.translate(str.maketrans("‐‑‒–—−", "------"))
     plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().upper()
-    machine = re.search(r"\b(?:CNC|TOUR)[ -]([A-D])\b", plain)
-    if machine:
-        prefix = "CNC" if machine.group().startswith("CNC") else "TOUR"
-        return {"kind": "machine_display", "machine_id": f"{prefix}-{machine[1]}", "state": "stopped" if "ARRET" in plain or "STOP" in plain else "unknown", "downtime_minutes": None}
-    of = re.search(r"\bOF[- ]?(\d{3,6})\b", plain)
-    ref = re.search(r"\bREF[- ]?(\d{3,6})\b", plain)
-    qty = re.search(r"QUANTIT[EY][ :]+(\d+)", plain)
-    due = re.search(r"(?:ECHEANCE|DUE)[ :]+(\d{1,2}):(\d{2})", plain)
-    if of:
-        return {"kind": "work_order", "id": f"OF-{of[1]}", "reference": f"REF-{ref[1]}" if ref else None, "quantity": int(qty[1]) if qty else None, "due": (int(due[1])-8)*60+int(due[2]) if due else None}
+    machine = re.search(r"\b(CNC|TOUR)[ \t-]+([A-D])\b", plain)
+    alarm = re.search(r"\bALARME?[ \t:]+([A-Z][0-9]{1,5})\b", plain)
+    stopped = re.search(r"\b(?:ARRET|STOP|STOPPED)\b", plain)
+    if machine or (expected_kind == "machine_display" and (alarm or stopped)):
+        return {
+            "kind": "machine_display",
+            "machine_id": f"{machine[1]}-{machine[2]}" if machine else None,
+            "state": "stopped" if stopped else "unknown",
+            "alarm_code": alarm[1] if alarm else None,
+            "downtime_minutes": None,
+        }
+    of = re.search(r"\bOF[ \t-]*(\d{3,6})\b", plain)
+    ref = re.search(r"\bREF[ \t-]*(\d{3,6})\b", plain)
+    qty = re.search(r"\bQUANTIT(?:EE?|Y)[ :]+(\d+)\b", plain)
+    due = re.search(r"\b(?:ECHE?ANCE|DUE)[ :]+([01]?\d|2[0-3]):([0-5]\d)\b", plain)
+    if of or (expected_kind == "work_order" and (ref or qty or due)):
+        return {"kind": "work_order", "id": f"OF-{of[1]}" if of else None, "reference": f"REF-{ref[1]}" if ref else None, "quantity": int(qty[1]) if qty else None, "due": (int(due[1])-8)*60+int(due[2]) if due else None}
     return {"kind": "unknown"}

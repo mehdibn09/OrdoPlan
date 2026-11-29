@@ -3,10 +3,15 @@ default_mode: ocr
 vlm:
   model: HuggingFaceTB/SmolVLM-256M-Instruct
   revision_lock: models/models.lock.json
-  max_new_tokens: 96
-  timeout_seconds: 35
+  max_new_tokens: 64
+  timeout_seconds: 50
   max_input_dimension: 1280
   validation: human_required
+  document_backend:
+    selector: ORDOPLAN_VLM_BACKEND=trocr
+    model: microsoft/trocr-small-printed
+    local_path: models/trocr
+    max_lines: 24
 production_candidate:
   model: Qwen/Qwen2.5-VL-7B-Instruct
   status: non téléchargé, non mesuré ; cible GPU à évaluer

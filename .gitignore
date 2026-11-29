@@ -4,7 +4,15 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 .runtime/
+.aws/
+.codex/
 work/
 models/*/
 !models/models.lock.json
@@ -13,3 +21,6 @@ reports/mlruns/
 *.log
 livrables/
 dist/
+*.zip
+*.bundle
+/MANIFEST.json

@@ -1,6 +1,8 @@
 """Client Streamlit : aucune logique d'autorisation ni d'optimisation côté interface."""
 import json
 import os
+import csv
+import io
 from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
@@ -11,10 +13,18 @@ st.set_page_config(page_title="OrdoPlan · Atelier", page_icon="◷", layout="wi
 API = os.getenv("API_URL", "http://127.0.0.1:8000")
 ROOT = Path(__file__).resolve().parents[2]
 st.markdown("""<style>
-.stApp {background:#f5f7fa;} .block-container {padding-top:2rem;}
-h1,h2,h3 {color:#153b4a;} [data-testid="stMetric"] {background:white;border:1px solid #dbe4ea;border-radius:12px;padding:16px;}
-[data-testid="stSidebar"] {background:#e9f0f4;} .hero {border-radius:16px;background:#163e4d;color:#fff;padding:26px 32px;margin-bottom:24px;}
-.hero h1{color:white;margin:0;font-size:2.5rem;} .hero p{color:#c5e2e7;margin:5px 0 0;}
+.stApp {background:#f4f6fa;color:#162439;}
+.block-container {padding-top:2.4rem;max-width:1440px;}
+h1,h2,h3 {color:#142238;letter-spacing:-.025em;}
+[data-testid="stMetric"] {background:#fff;border:1px solid #dfe5ee;border-radius:14px;padding:18px;box-shadow:0 4px 16px #13263a08;}
+[data-testid="stSidebar"] {background:#e8eef7;border-right:1px solid #d7e0ed;}
+.hero {border-radius:18px;background:linear-gradient(110deg,#101d32,#203f61);color:#fff;padding:clamp(24px,4vw,48px);margin-bottom:20px;border-left:5px solid #56dbc5;}
+.hero h1{color:#fff;margin:0;font-size:clamp(2rem,5vw,3.4rem);line-height:1.13;}
+.hero p{color:#d6e6f7;margin:10px 0 0;font-size:1.08rem;}
+[data-baseweb="tab-list"] {gap:.65rem;border-bottom:1px solid #d6dfeb;}
+[data-baseweb="tab"] {padding:.75rem .5rem;font-weight:650;}
+button[kind="primary"] {background:#104f64;border-color:#104f64;color:white;}
+button[kind="primary"]:hover {background:#0a3b4b;border-color:#0a3b4b;color:white;}
 </style>""", unsafe_allow_html=True)
 
 
@@ -38,6 +48,20 @@ def call(method, path, **kwargs):
 def hhmm(minute):
     value = 480+int(minute)
     return f"{value//60%24:02d}:{value%60:02d}"+(f" J+{value//1440}" if value>=1440 else "")
+
+
+def remember_plan(result):
+    if not result:
+        return
+    st.session_state.result = result
+    action = result.get("proposed_action")
+    if action:
+        draft_id = action["draft_id"]
+        st.session_state.active_draft_id = draft_id
+        st.session_state.baseline_id = draft_id
+        draft = call("GET", "/drafts/"+draft_id)
+        if draft:
+            st.session_state.active_instance = draft["payload"]["instance"]
 
 
 def gantt(schedule, instance=None, key="gantt-planning"):
@@ -125,7 +149,7 @@ with st.sidebar:
         if health:
             st.caption(f"Lecture : {health['model_mode']} · recherche : {health['retrieval_mode']}")
 
-st.markdown('<div class="hero"><h1>OrdoPlan</h1><p>Planifier. Comprendre. Valider.</p></div>', unsafe_allow_html=True)
+st.markdown('<div class="hero"><h1>Pilotage de l’atelier</h1><p>OrdoPlan · Ordonnancement et validation des plannings MES</p></div>', unsafe_allow_html=True)
 if "token" not in st.session_state:
     st.subheader("Votre journée de production, sous contrôle")
     st.write("Calculez un planning vérifié, comparez l'effet d'une panne ou d'une urgence et préparez sa publication dans le MES.")
@@ -152,14 +176,7 @@ with tabs[0]:
             if use_import:
                 body["import_id"] = st.session_state.import_id
             result = call("POST", "/assistant", json=body)
-            if result:
-                st.session_state.result = result
-                if result.get("proposed_action"):
-                    st.session_state.baseline_id = result["proposed_action"]["draft_id"]
-                    st.session_state.active_draft_id = st.session_state.baseline_id
-                    draft = call("GET", "/drafts/"+st.session_state.baseline_id)
-                    if draft:
-                        st.session_state.active_instance = draft["payload"]["instance"]
+            remember_plan(result)
     if st.session_state.get("baseline_id"):
         with st.expander("Replanifier après un aléa", expanded=False):
             with st.form("event"):
@@ -177,14 +194,7 @@ with tabs[0]:
                         event = {"kind":{"Panne machine":"breakdown","Commande urgente OF-109":"urgent","Retard matière":"material_delay"}[kind],"start":minute,"duration":duration,"machine_id":machine,"order_id":order}
                         with st.spinner("Replanification des opérations futures…"):
                             result = call("POST","/assistant",json={"mode":"plan","workshop_id":workshop,"baseline_draft_id":st.session_state.baseline_id,"event":event,"question":"Expliquer les écarts et les retards après aléa."})
-                        if result:
-                            st.session_state.result = result
-                            if result.get("proposed_action"):
-                                st.session_state.active_draft_id = result["proposed_action"]["draft_id"]
-                                st.session_state.baseline_id = st.session_state.active_draft_id
-                                draft = call("GET","/drafts/"+st.session_state.active_draft_id)
-                                if draft:
-                                    st.session_state.active_instance = draft["payload"]["instance"]
+                        remember_plan(result)
     show_answer(st.session_state.get("result"))
 
 with tabs[1]:
@@ -213,6 +223,15 @@ with tabs[2]:
             result = call("POST","/imports/pdf",files={"file":(pdf.name,pdf.getvalue())})
             if result:
                 st.json(result)
+                orders = [item for item in result["observations"] if item["observation"]["kind"] == "work_order"]
+                if len(orders) == 1:
+                    item = orders[0]
+                    st.session_state.image_result = {
+                        "observation": item["observation"],
+                        "ocr": result["pages"][item["page"]-1]["text"],
+                        "uncertainties": [f"Champs extraits du PDF à vérifier, page {item['page']}."],
+                        "clarification_question": "Confirmez les valeurs dans le formulaire de l’ordre.",
+                    }
     with right:
         st.subheader("Lire une photographie")
         image = st.file_uploader("Afficheur ou ordre de fabrication",type=["png","jpg","jpeg","webp"])
@@ -223,14 +242,82 @@ with tabs[2]:
             with st.spinner("Lecture locale et recherche de champs…"):
                 st.session_state.image_result = call("POST","/analyze",files={"file":(image.name if image else sample,content)})
         if st.session_state.get("image_result"):
+            if notice := st.session_state.pop("photo_plan_notice", None):
+                st.info(notice)
             result = st.session_state.image_result
-            st.json(result["observation"])
-            for u in result["uncertainties"]:
-                st.info(u)
+            observation = result["observation"]
+            show_answer({
+                **result,
+                "answer": {
+                    "machine_display": f"Afficheur candidat · **{observation.get('machine_id', '')}**",
+                    "work_order": f"Ordre de fabrication candidat · **{observation.get('id', '')}**",
+                }.get(observation["kind"], "Lecture incertaine"),
+            }, key_prefix="photo")
             with st.expander("Lecture OCR et VLM"):
+                st.json(observation)
                 st.text(result["ocr"])
-                st.write(result.get("vlm"))
-            st.caption("Pour une panne, confirmez les champs dans le formulaire d'aléa. Pour un OF, vérifiez puis importez un export ERP conforme. La photo ne publie aucun planning.")
+                vlm = result.get("vlm")
+                if vlm:
+                    labels = {
+                        "machine_id": "machine", "state": "état", "alarm_code": "alarme",
+                        "id": "numéro d’OF", "reference": "référence", "quantity": "quantité", "due": "échéance",
+                    }
+                    if matches := vlm.get("matching_fields"):
+                        st.caption("Champs concordants entre OCR et VLM · " + ", ".join(labels.get(field, field) for field in matches))
+                    st.text(vlm["text"])
+            if observation["kind"] == "machine_display" and st.session_state.user["role"] != "lecteur":
+                baseline = st.session_state.get("baseline_id")
+                if not baseline:
+                    st.info("Calculez le planning initial dans l’onglet Atelier & planning.")
+                else:
+                    machines = [m["id"] for m in st.session_state.get("active_instance", {}).get("machines", [])]
+                    if machines:
+                        with st.form("validated_photo_event"):
+                            detected = observation.get("machine_id")
+                            machine_id = st.selectbox("Machine à confirmer", machines, index=machines.index(detected) if detected in machines else None)
+                            start = st.number_input("Début de l’arrêt · minutes après 08:00", min_value=0, max_value=720, value=None)
+                            duration = st.number_input("Durée de l’arrêt · minutes", min_value=1, max_value=720, value=observation.get("downtime_minutes"))
+                            confirmed = st.checkbox("Je confirme la machine, le début et la durée d’arrêt.")
+                            if st.form_submit_button("Replanifier après l’arrêt", type="primary"):
+                                if not confirmed or machine_id is None or start is None or duration is None:
+                                    st.warning("Renseignez et confirmez les trois champs avant le calcul.")
+                                else:
+                                    event = {"kind":"breakdown", "machine_id":machine_id, "start":start, "duration":duration}
+                                    plan = call("POST", "/assistant", json={"mode":"plan", "workshop_id":workshop, "baseline_draft_id":baseline, "event":event})
+                                    if plan:
+                                        remember_plan(plan)
+                                        st.session_state.photo_plan_notice = "Résultat disponible dans Atelier & planning."
+                                        st.rerun()
+            if observation["kind"] == "work_order" and st.session_state.user["role"] != "lecteur":
+                baseline = st.session_state.get("baseline_id")
+                if not baseline:
+                    st.info("Calculez le planning initial avant d’insérer cet OF.")
+                else:
+                    with st.form("validated_photo_order"):
+                        order_id = st.text_input("Numéro d’OF", observation.get("id") or "")
+                        reference = st.text_input("Référence article", observation.get("reference") or "")
+                        read_quantity = observation.get("quantity")
+                        read_due = observation.get("due")
+                        quantity = st.number_input("Quantité", min_value=1, max_value=10000, value=read_quantity if read_quantity and 1 <= read_quantity <= 10000 else None)
+                        due = st.number_input("Échéance · minutes après 08:00", min_value=1, max_value=10080, value=read_due if read_due and 1 <= read_due <= 10080 else None)
+                        release = st.number_input("Arrivée de l’OF · minutes après 08:00", min_value=0, max_value=720, value=None)
+                        priority = st.number_input("Priorité", min_value=1, max_value=10, value=None)
+                        confirmed = st.checkbox("Je confirme les champs de cet ordre.")
+                        if st.form_submit_button("Insérer l’OF et replanifier", type="primary"):
+                            if not confirmed or not order_id or not reference or None in (quantity, due, release, priority):
+                                st.warning("Renseignez et confirmez tous les champs de l’OF.")
+                            else:
+                                csv_file = io.StringIO()
+                                writer = csv.writer(csv_file)
+                                writer.writerow(["id", "reference", "quantity", "due", "release", "priority"])
+                                writer.writerow([order_id, reference, quantity, due, release, priority])
+                                uploaded = call("POST", "/imports/erp", files={"file": ("of-confirme.csv", csv_file.getvalue().encode())})
+                                if uploaded:
+                                    plan = call("POST", "/assistant", json={"mode":"plan", "workshop_id":workshop, "baseline_draft_id":baseline, "event":{"kind":"urgent","start":release}, "import_id":uploaded["import_id"]})
+                                    if plan:
+                                        remember_plan(plan)
+                                        st.session_state.photo_plan_notice = "Résultat disponible dans Atelier & planning."
+                                        st.rerun()
 
 with tabs[3]:
     st.subheader("Le planning exact, puis votre accord")

@@ -25,6 +25,18 @@ Le profil compact regroupe les trois processus avec Qdrant local. Le volume cons
 
 ## Portée des essais
 
+Une vérification locale ultérieure a démarré séparément FastAPI, MCP, Qdrant et
+Streamlit à partir de l'image locale et du code courant monté en lecture
+seule. Le scénario photo, replanification, approbation et publication a réussi.
+Le 29 novembre 2026, un nouveau build a été arrêté par APT lors de la
+validation de l'index signé `bookworm-security`, daté dans le futur par
+rapport aux horloges UTC concordantes de Windows et de Docker. La
+reconstruction complète reste à confirmer avec un index valide.
+Un essai distinct a validé TrOCR sur CPU avec les poids téléchargés localement.
+Il couvre sept champs concordants sur deux images lisibles et un cas illisible.
+
+Les rapports d'origine décrivent les builds et essais historiques ci-dessous.
+
 Le fichier `docker-compose.yml` à services séparés et le fichier compact ont été validés par `docker compose config`. La topologie complète à quatre conteneurs n'a pas été lancée simultanément dans cet environnement de 8 Go de disque utilisant le pilote VFS : les copies de couches y dépassent l'espace disponible. Le fonctionnement des trois services a été vérifié dans le conteneur de build, et non déduit de la seule compilation de l'image.
 
 Le profil neuronal a été essayé nativement avec les poids locaux ; la surcharge Compose neuronale est fournie, mais n'a pas été exécutée en conteneur. Les profils MLflow serveur et Telegram réel nécessitent leur configuration propre. Aucune mesure GPU ni intégration à un MES industriel n'est revendiquée.

@@ -78,6 +78,18 @@ class Retriever:
     def citation(self, p):
         return {k: p[k] for k in ("document_id", "version", "page", "element_id")} | {"excerpt": p["text"]}
 
+    def observation_citations(self, observation, user):
+        kind = observation["kind"]
+        if kind == "machine_display":
+            machine = observation["machine_id"].lower().replace("-", "_")
+            document_ids = {f"alarme_{machine}", f"fiche_{machine}"}
+        elif kind == "work_order" and observation.get("reference"):
+            document_ids = {"gamme_" + observation["reference"].removeprefix("REF-")}
+        else:
+            return []
+        return [self.citation(p) for p in self.allowed(user)
+                if p["document_id"] in document_ids and p["page"] == 1]
+
     def verify_citations(self, citations, user):
         allowed = {self.key(p): p for p in self.allowed(user)}
         return all(self.key(c) in allowed and c["excerpt"] in allowed[self.key(c)]["text"] for c in citations)

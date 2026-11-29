@@ -22,9 +22,14 @@ Pour reproduire exactement la démonstration livrée, utiliser `python -m script
 
 Un CSV/Excel doit comporter `id,reference,quantity,due,release,priority`. Les nombres sont des entiers, les quantités strictement positives, les références présentes au catalogue et les identifiants OF uniques. `due` et `release` sont des minutes depuis 08:00. Les durées et éligibilités proviennent des gammes, pas de colonnes libres non vérifiées.
 
-Le PDF est extrait localement, par couche texte en priorité et OCR sinon. Les champs essentiels doivent être confirmés puis reportés dans un export ERP valide avant calcul. L'import PDF ne devient pas automatiquement une règle d'atelier ni une instruction de l'agent.
+Le PDF est extrait localement, par couche texte en priorité et OCR sinon. Si un seul ordre est reconnu, ses champs sont repris dans le formulaire de confirmation de l'onglet **Documents & photos**. Pour un lot d'ordres, utiliser l'import CSV/Excel.
 
-Pour une photo, envoyer l'afficheur ou un OF papier. Les observations OCR/VLM restent distinctes des valeurs confirmées. L'état « arrêt » ne prouve pas une durée de panne. Une image illisible déclenche une clarification. Une photo lisible peut aussi demander une validation si le VLM et l'OCR divergent. Aucun pourcentage de confiance n'est inventé.
+Calculer d'abord un planning initial. Dans **Documents & photos**, envoyer l'afficheur ou un OF papier. Les observations OCR/VLM sont accompagnées des références documentaires accessibles lorsqu'une fiche ou une gamme correspond. Vérifier les champs dans le formulaire, compléter ceux qui manquent, puis lancer le recalcul. L'état « arrêt » ne prouve pas une durée de panne. La durée reste à confirmer. Le calcul produit un brouillon que le chef vérifie et approuve dans **Validation MES**.
+
+Dans le détail **Lecture OCR et VLM**, l'interface affiche les champs lus par
+les deux méthodes avec la même valeur. Le modèle local TrOCR peut être choisi
+pour les afficheurs et OF imprimés. Vérifiez aussi les valeurs concordantes
+avant de lancer le calcul.
 
 ## Poser une question sourcée
 
