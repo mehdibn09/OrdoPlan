@@ -1,5 +1,12 @@
 # OrdoPlan
 
+## Composition du binôme
+
+| Rôle | Nom | Identifiant GitHub | Contribution de la semaine - (en cours) |
+| --- | --- | --- | --- |
+| Membre A | Mehdi Benjelloun | [@mehdibn09](https://github.com/mehdibn09) | Cadrage des trois cas d'usage et préparation de l'environnement |
+| Membre B | Oussama Kamil | [@oussamak05](https://github.com/oussamak05)  | Cadrage et validation de l'environnement |
+
 Assistant d’ordonnancement multimodal et agentique pour un atelier d’usinage fictif. OrdoPlan transforme des ordres de fabrication et des gammes en planning, recalcule ce planning lors d’un aléa et prépare sa publication dans un MES simulé.
 
 **CP-SAT** calcule les affectations et les horaires. Un contrôleur indépendant vérifie les contraintes. Le chef d’atelier approuve le contenu exact du planning avant toute publication.
